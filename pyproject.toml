@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=61.0.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mcp-classroom"
+version = "0.1.2"
+description = "A stateless MCP server for Google Classroom — read courses, grade submissions, and auto-submit assignments."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [
+    {name = "Muhammad Zain", email = "zainchoudery786@gmail.com"}
+]
+keywords = ["mcp", "google-classroom", "llm", "ai", "education", "model-context-protocol"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Education",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: OS Independent",
+    "Topic :: Education",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "mcp>=1.0.0",
+    "pydantic-settings>=2.2.0",
+    "google-auth>=2.28.0",
+    "google-auth-oauthlib>=1.2.0",
+    "google-api-python-client>=2.122.0"
+]
+
+[project.urls]
+Homepage = "https://github.com/zainf2327/mcp-classroom"
+Repository = "https://github.com/zainf2327/mcp-classroom"
+"Bug Tracker" = "https://github.com/zainf2327/mcp-classroom/issues"
+
+[project.scripts]
+mcp-classroom = "src.server:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
