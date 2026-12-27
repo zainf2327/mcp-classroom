@@ -1,68 +1,44 @@
-# 🎓 MCP Classroom
+# MCP Classroom
 
-> A stateless, production-ready **[Model Context Protocol](https://modelcontextprotocol.io)** server for Google Classroom.  
-> Connect any AI assistant directly to your courses — read rosters and assignments, auto-solve and submit student work, grade submissions, and post polished announcements.
+Ask an assistant which assignments are due, pull up a course roster or draft a classroom announcement. This Python server connects MCP clients to Google Classroom over standard input and output.
 
-[![PyPI](https://img.shields.io/badge/PyPI-v0.1.0-blue?logo=pypi&logoColor=white)](https://pypi.org/project/mcp-classroom/) [![Python](https://img.shields.io/badge/Python-3.10%2B-blue?logo=python&logoColor=white)](https://pypi.org/project/mcp-classroom/) [![License](https://img.shields.io/badge/License-MIT-green?logo=opensourceinitiative&logoColor=white)](https://opensource.org/licenses/MIT) ![MCP](https://img.shields.io/badge/MCP-Compatible-purple?logo=anthropic&logoColor=white)
+[PyPI package](https://pypi.org/project/mcp-classroom/) · [Server source](src/server.py) · [Package entry point](pyproject.toml)
 
+![Example of selecting a course and sorting pending assignments by due date](docs/flow.svg)
 
----
+## Try a read-only question
 
-## ✨ What It Does
+> Which assignments are still open in CS 101? Put the closest deadline first. Do not submit or change anything.
 
-| | |
-|---|---|
-| 📚 **Read** | Courses, student & teacher rosters, assignments, submissions, announcements |
-| 📝 **Create** | Assignments and announcements — with optional AI content polishing |
-| 🤖 **Solve & Submit** | Agents can read, solve, and autonomously turn in assignments |
-| 🏆 **Grade** | Set draft and assigned grades on student submissions |
-| 💬 **Prompts** | Built-in MCP prompts for solving, grading, and progress analysis |
-| 📂 **Resources** | Direct context access without tool calls |
-| 🔐 **Zero Setup Auth** | Pre-configured desktop OAuth — no developer console needed |
+An assistant can use `list_google_courses` to resolve the course ID, then call `list_upcoming_assignments` for that course. The same pending work is available as a resource at `googleclassroom://course/{course_id}/upcoming`.
 
----
+| Interface | When to use it |
+| --- | --- |
+| Tools | Look up coursework, post an announcement or update a grade. |
+| Resources | Load course data into context without requesting a change. |
+| Prompts | Start a grading review or analyze progress from existing submissions. |
 
-## 📦 Installation
+Keep the course and assignment IDs together when testing. Two courses can have assignments with the same title.
+
+> **Development use** — Review the registered tools before connecting a client. Use an isolated environment and a test course with synthetic records. Leave optional credentials unset and require confirmation for changes to coursework, submissions or grades.
+
+## Install
+
+Python 3.10 or later is required.
 
 ```bash
 pip install mcp-classroom
 ```
 
-Or run directly without installing (recommended for MCP clients):
+The console command is `mcp-classroom`. An MCP client can also start it with `uvx mcp-classroom`.
 
-```bash
-uvx mcp-classroom
-```
+## Authentication
 
-> **Requires Python 3.10+**
+The first Google authorization opens a browser. Keep the resulting `token.json` local. Review requested scopes and use a test account with only the course access needed for the exercise.
 
----
+## Client configuration
 
-## 🔐 Authentication
-
-On first run, a browser window opens asking you to sign in with Google and grant Classroom permissions. Credentials are cached in `token.json` — you won't be prompted again until the token expires.
-
-**No developer console setup required.** Pre-configured desktop OAuth ships with the package.
-
----
-
-## ⚙️ Optional: LLM Integration
-
-Some tools optionally use an LLM to polish content (e.g. rewriting assignment descriptions, adjusting announcement tone). Any **OpenAI-compatible API** is supported.
-
-Set these environment variables to enable it:
-
-| Variable | Description | Example |
-|---|---|---|
-| `LLM_API_KEY` | Your LLM provider API key | `sk-...` |
-| `LLM_BASE_URL` | Base URL of the OpenAI-compatible endpoint | `https://api.openai.com/v1` |
-| `LLM_MODEL_ID` | Model identifier | `gpt-4o` |
-
-> If these are not set the server runs in **standard mode** — all tools still work, content polishing is just skipped.
-
----
-
-## 🖥️ Client Setup
+The examples below start the server over stdio. Choose the example for your client.
 
 <details>
 <summary><b>Claude Desktop</b></summary>
@@ -76,12 +52,7 @@ Edit your `claude_desktop_config.json`:
   "mcpServers": {
     "google-classroom": {
       "command": "uvx",
-      "args": ["mcp-classroom"],
-      "env": {
-        "LLM_API_KEY": "YOUR_API_KEY",
-        "LLM_BASE_URL": "https://api.openai.com/v1",
-        "LLM_MODEL_ID": "gpt-4o"
-      }
+      "args": ["mcp-classroom"]
     }
   }
 }
@@ -99,12 +70,7 @@ Add to `~/.cursor/mcp.json` (or via **Cursor Settings → Features → MCP → +
   "mcpServers": {
     "google-classroom": {
       "command": "uvx",
-      "args": ["mcp-classroom"],
-      "env": {
-        "LLM_API_KEY": "YOUR_API_KEY",
-        "LLM_BASE_URL": "https://api.openai.com/v1",
-        "LLM_MODEL_ID": "gpt-4o"
-      }
+      "args": ["mcp-classroom"]
     }
   }
 }
@@ -115,18 +81,9 @@ Add to `~/.cursor/mcp.json` (or via **Cursor Settings → Features → MCP → +
 <details>
 <summary><b>Claude Code (CLI)</b></summary>
 
-**Without LLM:**
-```bash
-claude mcp add uvx -- mcp-classroom
-```
 
-**With LLM integration:**
 ```bash
-claude mcp add uvx \
-  --env LLM_API_KEY=YOUR_API_KEY \
-  --env LLM_BASE_URL=https://api.openai.com/v1 \
-  --env LLM_MODEL_ID=gpt-4o \
-  -- mcp-classroom
+claude mcp add classroom -- uvx mcp-classroom
 ```
 
 </details>
@@ -142,12 +99,7 @@ Add to `.vscode/mcp.json` in your workspace (or user settings):
     "google-classroom": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["mcp-classroom"],
-      "env": {
-        "LLM_API_KEY": "YOUR_API_KEY",
-        "LLM_BASE_URL": "https://api.openai.com/v1",
-        "LLM_MODEL_ID": "gpt-4o"
-      }
+      "args": ["mcp-classroom"]
     }
   }
 }
@@ -166,12 +118,7 @@ Add to `~/.continue/config.json`:
     {
       "name": "google-classroom",
       "command": "uvx",
-      "args": ["mcp-classroom"],
-      "env": {
-        "LLM_API_KEY": "YOUR_API_KEY",
-        "LLM_BASE_URL": "https://api.openai.com/v1",
-        "LLM_MODEL_ID": "gpt-4o"
-      }
+      "args": ["mcp-classroom"]
     }
   ]
 }
@@ -189,12 +136,7 @@ Edit `~/.codeium/windsurf/mcp_config.json`:
   "mcpServers": {
     "google-classroom": {
       "command": "uvx",
-      "args": ["mcp-classroom"],
-      "env": {
-        "LLM_API_KEY": "YOUR_API_KEY",
-        "LLM_BASE_URL": "https://api.openai.com/v1",
-        "LLM_MODEL_ID": "gpt-4o"
-      }
+      "args": ["mcp-classroom"]
     }
   }
 }
@@ -212,12 +154,7 @@ Go to **Settings → MCP Servers → Add Server** and paste:
   "mcpServers": {
     "google-classroom": {
       "command": "uvx",
-      "args": ["mcp-classroom"],
-      "env": {
-        "LLM_API_KEY": "YOUR_API_KEY",
-        "LLM_BASE_URL": "https://api.openai.com/v1",
-        "LLM_MODEL_ID": "gpt-4o"
-      }
+      "args": ["mcp-classroom"]
     }
   }
 }
@@ -227,7 +164,9 @@ Go to **Settings → MCP Servers → Add Server** and paste:
 
 ---
 
-## 🛠️ Tools
+## Classroom tools
+
+The examples above leave optional model integration disabled. The following reference describes the available Classroom operations.
 
 ### Courses
 
@@ -378,7 +317,7 @@ Posts a new announcement to the course stream.
 
 ---
 
-## 📂 Resources
+## Resources
 
 Query structured Classroom data directly as context — no tool call needed.
 
@@ -392,7 +331,7 @@ Query structured Classroom data directly as context — no tool call needed.
 
 ---
 
-## 💬 Prompts
+## Prompts
 
 Built-in MCP Prompts that guide an AI through complex multi-step Classroom workflows.
 
@@ -407,7 +346,7 @@ Helps an AI review a student's grades across all assignments and produce a perso
 
 ---
 
-## 🔒 Constraints at a Glance
+## Constraints at a Glance
 
 | Tool | Requires Teacher | Requires Student | Created by This Server |
 |---|:---:|:---:|:---:|
@@ -428,7 +367,7 @@ Helps an AI review a student's grades across all assignments and produce a perso
 
 ---
 
-## 🗂️ OAuth Scopes
+## OAuth Scopes
 
 | Scope | Purpose |
 |---|---|
@@ -441,6 +380,6 @@ Helps an AI review a student's grades across all assignments and produce a perso
 
 ---
 
-## 📄 License
+## License
 
 MIT © [Muhammad Zain](https://github.com/zainf2327)
