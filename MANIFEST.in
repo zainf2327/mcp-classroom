@@ -1,0 +1,3 @@
+include .env.example CHANGELOG.md
+exclude AUDIT.md
+include tests/conftest.py

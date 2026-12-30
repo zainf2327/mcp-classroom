@@ -1,0 +1,46 @@
+name: Package checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.10", "3.14"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@v6
+      - name: Resolve the locked test environment
+        run: uv sync --locked --extra test --python ${{ matrix.python }}
+      - name: Run offline tests
+        run: uv run --no-sync pytest -q
+      - name: Build wheel from source archive
+        run: uv build
+      - name: Test the installed console entry point
+        shell: bash
+        run: |
+          uv venv .wheel-test --python ${{ matrix.python }}
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            bin=.wheel-test/Scripts
+            suffix=.exe
+          else
+            bin=.wheel-test/bin
+            suffix=""
+          fi
+          uv pip install --python "$bin/python$suffix" dist/*.whl
+          export TEST_INSTALLED_WHEEL="$(uv run --no-sync python -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$bin/mcp-classroom$suffix")"
+          uv run --no-sync pytest -q tests/test_stdio.py
+  advisories:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv audit --frozen

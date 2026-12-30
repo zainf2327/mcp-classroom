@@ -120,7 +120,11 @@ classroom.db
 artifacts/
 logs/
 
-# Ignore test files and directories
-tests/
+# Local settings and token caches
+.env.*
+!.env.example
+tokens.json
+.mcp-classroom/
+.ruff_cache/
 mcp_debug.log
 mcp_start.bat

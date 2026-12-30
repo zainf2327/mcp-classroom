@@ -1,8 +1,10 @@
 # MCP Classroom
 
-Ask an assistant which assignments are due, pull up a course roster or draft a classroom announcement. This Python server connects MCP clients to Google Classroom over standard input and output.
+A local [Model Context Protocol](https://modelcontextprotocol.io/) server for Google Classroom. Check deadlines across courses, inspect submissions, prepare feedback and submit files with a preview before each change. Uses stdio and Python 3.10+.
 
-[PyPI package](https://pypi.org/project/mcp-classroom/) · [Server source](src/server.py) · [Package entry point](pyproject.toml)
+**Upgrading from 0.1.2?** Supply your own Desktop OAuth client and sign in again. Version 0.2.0 removes the environment debug tool and adds a preview before each change. Existing integrations should pass the returned `confirmation_token` only after user approval.
+
+[PyPI package](https://pypi.org/project/mcp-classroom/) · [Server source](src/mcp_classroom/server.py) · [Package entry point](pyproject.toml)
 
 ![Example of selecting a course and sorting pending assignments by due date](docs/flow.svg)
 
@@ -22,23 +24,46 @@ Keep the course and assignment IDs together when testing. Two courses can have a
 
 > **Development use** — Review the registered tools before connecting a client. Use an isolated environment and a test course with synthetic records. Leave optional credentials unset and require confirmation for changes to coursework, submissions or grades.
 
-## Install
+## Install and sign in
 
-Python 3.10 or later is required.
+1. Create a Google Cloud project, enable **Google Classroom API**, configure the OAuth consent screen and create a [Desktop app OAuth client](https://developers.google.com/identity/protocols/oauth2/native-app). Add your account as a test user if your app is in testing. For local file uploads enable **Google Drive API** in that same project.
+2. Create a virtual environment and install the package from PyPI.
 
-```bash
-pip install mcp-classroom
+```sh
+python -m venv .venv
+# Activate using .venv/Scripts/Activate.ps1 on Windows or source .venv/bin/activate on Unix
+python -m pip install --upgrade mcp-classroom
 ```
 
-The console command is `mcp-classroom`. An MCP client can also start it with `uvx mcp-classroom`.
+3. Supply `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` through the MCP client's environment or a private `.env` in the server's working directory. The source archive includes an `.env.example` template. Use only a trusted working directory. Keep credentials and tokens out of source control.
+4. Add the installed executable to your MCP client. Replace placeholder values and the absolute path. On macOS and Linux the executable is under `.venv/bin/`.
 
-## Authentication
+```json
+{
+  "mcpServers": {
+    "google-classroom": {
+      "command": "C:/path/to/mcp-classroom/.venv/Scripts/mcp-classroom.exe",
+      "env": {
+        "GOOGLE_CLIENT_ID": "YOUR_DESKTOP_CLIENT_ID",
+        "GOOGLE_CLIENT_SECRET": "YOUR_DESKTOP_CLIENT_SECRET",
+        "CLASSROOM_EMAIL": "student@example.edu",
+        "CLASSROOM_PROFILE": "school",
+        "CLASSROOM_UPLOAD_DIR": "C:/Users/Student/ClassroomOutbox"
+      }
+    }
+  }
+}
+```
 
-The first Google authorization opens a browser. Keep the resulting `token.json` local. Review requested scopes and use a test account with only the course access needed for the exercise.
+5. Run `mcp-classroom --check` with the same environment to check local settings without printing credential values or signing in. Restart the client and call `classroom_account`. Sign in on the computer running the server. Check the displayed email before working. The loopback flow waits up to two minutes. Allow that much time for the first MCP request. The default `GOOGLE_REDIRECT_URI=http://127.0.0.1:0` selects a free port.
+
+For browsing only, set `CLASSROOM_READ_ONLY=true`. It requests read scopes, disables changes and blocks provider calls. Leave `CLASSROOM_UPLOAD_DIR` unset unless you need local uploads. Choose separate `CLASSROOM_PROFILE` values for separate accounts. Set `CLASSROOM_EMAIL` to reject a login with a different primary email.
+
+Tokens are stored in the current user's `~/.mcp-classroom/` directory by profile, expected email, OAuth client and scopes. Restrict access to this directory using your OS account permissions. After changing settings, restart the server. To switch accounts, run `mcp-classroom --logout` with the same settings before switching. This clears the local profile token. Revoke grants separately in your Google Account. The legacy shared `tokens.json` is ignored.
 
 ## Client configuration
 
-The examples below start the server over stdio. Choose the example for your client.
+These minimal configurations use `uvx mcp-classroom` over stdio. Set the Google credentials in the environment inherited by the server or add the `env` block shown above. For a first session, set `CLASSROOM_READ_ONLY=true`.
 
 <details>
 <summary><b>Claude Desktop</b></summary>
@@ -162,224 +187,89 @@ Go to **Settings → MCP Servers → Add Server** and paste:
 
 </details>
 
----
+## Submit a file
 
-## Classroom tools
+Put a copy of your finished work in a **dedicated outbox** on the machine running the server. Keep private files out of that folder. Use a relative path inside the folder. The default limit is 25 MiB per file. Change `CLASSROOM_MAX_FILE_MB` to a value from 1 to 100. Hidden paths, parent traversal, links to filesystem targets and common credential files are rejected.
 
-The examples above leave optional model integration disabled. The following reference describes the available Classroom operations.
+For example, ask your assistant to preview a submission for the correct course and assignment. The first call to `submit_student_assignment` looks like this.
 
-### Courses
+```json
+{
+  "course_id": "123",
+  "coursework_id": "456",
+  "file_path": "week-4/report.pdf",
+  "turn_in": true
+}
+```
 
-#### `list_google_courses`
-Lists all active Google Classroom courses for the authenticated user.
+Review the account, course ID, assignment, existing attachments, filename and size. On approval, repeat the exact call with the returned `confirmation_token`. Tokens live in the server process, expire after five minutes and are consumed on use. A change to file bytes, target or displayed details requires a new preview. The server uploads a copy using a [resumable Drive upload](https://developers.google.com/workspace/drive/api/guides/manage-uploads), adds the Drive attachment and verifies the attachment list before turn-in. It does not create public sharing links. [Turning in transfers ownership of attached Drive files to the teacher](https://developers.google.com/workspace/classroom/reference/rest/v1/courses.courseWork.studentSubmissions/turnIn).
 
-**Returns:** Course ID, name, section, description, and link.  
-**Arguments:** None  
-**Constraints:** None.
+Choose one input per call.
 
----
+| Input | Use |
+| --- | --- |
+| `file_path` | Upload a local copy from the configured outbox |
+| `drive_file_id` | Attach an existing Drive file by ID. This can transfer the original file on turn-in. |
+| `attachment_url` | Attach an HTTP or HTTPS link. Check access for your teacher. |
+| `use_existing: true` | Turn in work already attached after inspecting the preview |
 
-### Roster
+For multiple files, use `turn_in: false` to attach each one, then preview `use_existing: true` with `turn_in: true`. Each change needs its own approval. Google limits submissions to [20 attachments](https://developers.google.com/workspace/classroom/reference/rest/v1/courses.courseWork.studentSubmissions/modifyAttachments). The API must associate the submission with the OAuth developer project. Work created in the Classroom UI or by another project can be blocked. Answer short-answer and multiple-choice questions in Classroom.
 
-#### `list_google_students`
-Lists all students enrolled in a course.
+If the result is `check_required`, inspect the listed stage, Drive and Classroom before retrying. The last request may have succeeded despite a timeout. Use the returned Drive ID if the copy exists or `use_existing` if already attached. A failed attach can leave a private copy in Drive. Nothing is automatically deleted.
 
-**Returns:** User ID, full name, email address.
+## Tools and examples
 
-| Argument | Type | Description |
-|---|---|---|
-| `course_id` | `string` | ID of the course |
+| Goal | Tools |
+| --- | --- |
+| Check the signed-in account | `classroom_account` |
+| Find classes and people | `list_google_courses`, `list_google_students`, `list_google_teachers` |
+| See assignments and announcements | `list_google_coursework`, `list_google_announcements` |
+| Plan deadlines | `student_agenda` for all active student courses, `list_upcoming_assignments` for one course |
+| Inspect visible grades, answers and file metadata | `list_google_submissions` |
+| Prepare a draft with an external LLM | `polish_classroom_text` |
+| Publish exactly the reviewed text | `create_google_coursework`, `create_google_announcement` |
+| Submit work or update grades | `submit_student_assignment`, `grade_google_submission` |
 
-#### `list_google_teachers`
-Lists all teachers and co-teachers of a course.
+List calls accept `limit` (1–500) and `offset` (starting at 0). With a limit, the response contains `items`, `total` and `next_offset`. Without paging, lists of up to 500 records return an array. The agenda includes overdue work and sorts undated work last. Unknown status is never treated as new.
 
-**Returns:** User ID, full name, email address.
+- “Show my overdue work and the next five deadlines across my classes.”
+- “Preview attaching my report without turning it in.”
+- “Draft a lab announcement, show me the final text and wait for approval.”
+- “Compare the submitted text with the rubric and propose feedback for teacher review.”
 
-| Argument | Type | Description |
-|---|---|---|
-| `course_id` | `string` | ID of the course |
+Assignment dates use UTC `YYYY-MM-DD` and `HH:MM`. A date without a time defaults to 23:59 UTC. Zero maximum points means ungraded. The grade tool updates the draft and optionally the assigned grade. [Returning work](https://developers.google.com/workspace/classroom/reference/rest/v1/courses.courseWork.studentSubmissions/return) is a separate action in Classroom.
 
----
+All changes and provider requests use the same preview and approval pattern. **Configure the host to require human approval for these tools.** A model with unrestricted tool access can see and reuse a preview token. The token binds reviewed data to a request and cannot establish who approved it.
 
-### Assignments
+### Optional LLM drafts
 
-#### `list_google_coursework`
-Lists every assignment in a course with full details and the authenticated user's submission state.
+Configure `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL_ID` for an OpenAI-compatible chat completions endpoint over HTTPS or loopback HTTP. Only `polish_classroom_text` sends the text and tone to this provider, after preview. Review the resulting draft separately before publishing it. The MCP host can send any retrieved Classroom data to its own model. Check your institution's rules before sharing student records.
 
-**Returns:** ID, title, description, max points, due date, link, submission state (`NEW` / `CREATED` / `TURNED_IN` / `RETURNED`), submission ID, and a pre-built `solving_prompt` ready to feed into any LLM.
+### Resources and prompts
 
-| Argument | Type | Description |
-|---|---|---|
-| `course_id` | `string` | ID of the course |
+- `googleclassroom://courses`
+- `googleclassroom://course/{course_id}/coursework`
+- `googleclassroom://course/{course_id}/announcements`
+- `googleclassroom://course/{course_id}/roster`
+- `googleclassroom://course/{course_id}/upcoming`
 
-#### `list_upcoming_assignments`
-Same as above but filtered to **pending-only** work, sorted by closest due date first. Skips anything already `TURNED_IN` or `RETURNED`.
+Use `solve_assignment_prompt` for guided study, `analyze_student_progress_prompt` for filtered history and `grade_submission_prompt` for feedback on verified text. The grading prompt declines missing or ungraded evidence. Review attachment-only submissions manually. No prompt executes a write.
 
-| Argument | Type | Description |
-|---|---|---|
-| `course_id` | `string` | ID of the course |
+### Permissions
 
-#### `create_google_coursework`
-Creates and publishes a new assignment in a course.
+The server requests read-only course and roster access, profile email access, coursework access for self and students, and announcements access. Read-only mode uses the read-only variants for coursework and announcements. Local uploads add [drive.file](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) for files used by the app. Google account role, project association and school administrator policies still apply.
 
-**Returns:** Success status, new assignment ID, direct link.  
-**LLM Enhancement:** If `LLM_API_KEY` is set, the description is automatically restructured with headings, bullet points, a grading rubric, and a due date reminder.
+## Development
 
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `course_id` | `string` | ✅ | ID of the course |
-| `title` | `string` | ✅ | Assignment title |
-| `description` | `string` | ❌ | Assignment instructions |
-| `max_points` | `integer` | ❌ | Maximum grade (default: `100`) |
-| `due_date` | `string` | ❌ | `YYYY-MM-DD` |
-| `due_time` | `string` | ❌ | `HH:MM` (24-hour) |
+From a source checkout, install with `python -m pip install .` or use the locked development environment below.
 
-> ⛔ **Teacher accounts only.** Students receive `403 Forbidden`.  
-> ⚠️ Only assignments created through this tool can be graded via `grade_google_submission`.
+```sh
+uv sync --locked --extra test
+uv run --locked --extra test pytest
+uv build
+uv audit --frozen
+```
 
----
+Tests use fake services and a local stdio handshake. No Google credentials are required. Before releasing, verify interactive consent, an attachment-only upload, turn-in and grading on a disposable assignment created through the same Google Cloud project.
 
-### Submissions
-
-#### `list_google_submissions`
-Lists every student's submission record for an assignment.
-
-**Returns:** Submission ID, user ID, state, draft grade, assigned grade, submitted text (short answers), and link.
-
-| Argument | Type | Description |
-|---|---|---|
-| `course_id` | `string` | ID of the course |
-| `coursework_id` | `string` | ID of the assignment |
-
-> Students see only their own submission. Teachers see all.
-
-#### `submit_student_assignment`
-Attaches an answer and turns in an assignment on behalf of the authenticated student.
-
-Supports two submission types:
-- **`text_answer`** — for `SHORT_ANSWER_QUESTION` coursework
-- **`attachment_url`** — for `ASSIGNMENT` coursework (GitHub link, Google Doc, etc.)
-
-The tool automatically calls `turnIn` after attaching the answer.
-
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `course_id` | `string` | ✅ | ID of the course |
-| `coursework_id` | `string` | ✅ | ID of the assignment |
-| `text_answer` | `string` | ❌ | Text answer (SHORT_ANSWER_QUESTION only) |
-| `attachment_url` | `string` | ❌ | URL to attach (ASSIGNMENT type only) |
-
-> ⛔ **Student accounts only.** Teacher accounts have no submission record.  
-> ⛔ **Only works on assignments created by this server.** Assignments made in the Classroom UI return `403 @ProjectPermissionDenied` — this is a permanent Google API restriction.
-
-#### `grade_google_submission`
-Sets a draft and/or assigned grade on a student's submission.
-
-**Returns:** Updated submission with confirmed grade values.
-
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `course_id` | `string` | ✅ | ID of the course |
-| `coursework_id` | `string` | ✅ | ID of the assignment |
-| `submission_id` | `string` | ✅ | ID of the student's submission |
-| `draft_grade` | `float` | ✅ | Grade visible only to the teacher |
-| `assigned_grade` | `float` | ❌ | Grade returned to the student |
-
-> ⛔ **Teacher accounts only.**  
-> ⛔ **Only works on assignments created by this server.** The Google Classroom API permanently restricts `patch` to the same Developer Console project that created the coursework — no scope or permission can override this.
-
----
-
-### Announcements
-
-#### `list_google_announcements`
-Lists all announcements from the course stream.
-
-**Returns:** ID, full text, creation timestamp, link.
-
-| Argument | Type | Description |
-|---|---|---|
-| `course_id` | `string` | ID of the course |
-
-#### `create_google_announcement`
-Posts a new announcement to the course stream.
-
-**Returns:** Success status, announcement ID, link.  
-**LLM Enhancement:** If `LLM_API_KEY` is set, the text is rewritten in the requested tone before posting.
-
-| Argument | Type | Required | Description |
-|---|---|---|---|
-| `course_id` | `string` | ✅ | ID of the course |
-| `text` | `string` | ✅ | Announcement content |
-| `tone` | `string` | ❌ | e.g. `professional`, `friendly`, `urgent` |
-
-> ⛔ **Teacher accounts only.**
-
----
-
-## Resources
-
-Query structured Classroom data directly as context — no tool call needed.
-
-| URI | Description |
-|---|---|
-| `googleclassroom://courses` | All active courses |
-| `googleclassroom://course/{course_id}/coursework` | All assignments in a course |
-| `googleclassroom://course/{course_id}/announcements` | All announcements in a course |
-| `googleclassroom://course/{course_id}/roster` | Students and teachers in a course |
-| `googleclassroom://course/{course_id}/upcoming` | Pending assignments sorted by due date |
-
----
-
-## Prompts
-
-Built-in MCP Prompts that guide an AI through complex multi-step Classroom workflows.
-
-**`solve_assignment_prompt`**  
-Prepares an AI to write a complete solution to an assignment. Includes title, max points, due date, instructions, and output format guidance. Every assignment returned by `list_google_coursework` already includes a pre-built version of this prompt in the `solving_prompt` field.
-
-**`grade_submission_prompt`**  
-Guides an AI through evaluating submitted work against the assignment rubric. Pass alongside submission data from `list_google_submissions` to get a suggested grade and feedback before calling `grade_google_submission`.
-
-**`analyze_student_progress_prompt`**  
-Helps an AI review a student's grades across all assignments and produce a personalized progress report or study plan.
-
----
-
-## Constraints at a Glance
-
-| Tool | Requires Teacher | Requires Student | Created by This Server |
-|---|:---:|:---:|:---:|
-| `list_google_courses` | | | |
-| `list_google_students` | | | |
-| `list_google_teachers` | | | |
-| `list_google_coursework` | | | |
-| `list_upcoming_assignments` | | | |
-| `list_google_submissions` | | | |
-| `list_google_announcements` | | | |
-| `create_google_coursework` | ✅ | | |
-| `create_google_announcement` | ✅ | | |
-| `submit_student_assignment` | | ✅ | ✅ Required |
-| `grade_google_submission` | ✅ | | ✅ Required |
-
-> **Why "Created by This Server"?**  
-> Google Classroom enforces that `turnIn`, `modifyAttachments`, and grade `patch` can only be called by the same Developer Console project that created the assignment. This is a hard platform rule — it cannot be bypassed with any scope or permission.
-
----
-
-## OAuth Scopes
-
-| Scope | Purpose |
-|---|---|
-| `classroom.courses.readonly` | Read course list |
-| `classroom.coursework.students` | Read/write assignments and grade submissions (teacher) |
-| `classroom.coursework.me` | Read/write own submissions, turn in work (student) |
-| `classroom.rosters.readonly` | Read student and teacher rosters |
-| `classroom.announcements` | Read and post announcements |
-| `classroom.profile.emails` | Read user email addresses |
-
----
-
-## License
-
-MIT © [Muhammad Zain](https://github.com/zainf2327)
+[MIT license](https://opensource.org/license/mit)
